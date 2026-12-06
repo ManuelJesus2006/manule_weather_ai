@@ -1,0 +1,104 @@
+import os
+import httpx
+from fastapi import FastAPI
+from pydantic import BaseModel
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+from datetime import datetime
+from fastapi import FastAPI, HTTPException
+from google.genai import types, errors
+
+load_dotenv()
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+app = FastAPI()
+
+# --- 1. HERRAMIENTAS DEL AGENTE ---
+
+def obtener_tiempo_por_coordenadas(lat: float, lon: float) -> dict:
+    """Obtiene la previsión del tiempo (hoy y próximos días) dadas una latitud y longitud."""
+    url = (
+        f"https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lat}&longitude={lon}"
+        f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
+        f"&current=temperature_2m,apparent_temperature,weather_code"
+        f"&timezone=auto"
+    )
+    resp = httpx.get(url, timeout=10.0)
+    return resp.json()
+
+def obtener_tiempo_por_ciudad(ciudad: str) -> dict:
+    """Busca las coordenadas de una ciudad y devuelve su previsión del tiempo."""
+    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={ciudad}&count=1&language=es"
+    geo_resp = httpx.get(geo_url, timeout=10.0).json()
+    if not geo_resp.get("results"):
+        return {"error": f"No se encontró la ciudad '{ciudad}'."}
+    lugar = geo_resp["results"][0]
+    tiempo = obtener_tiempo_por_coordenadas(lugar["latitude"], lugar["longitude"])
+    tiempo["ciudad_resuelta"] = f"{lugar['name']}, {lugar.get('country', '')}"
+    return tiempo
+
+# --- 2. MODELO DE PETICIÓN DESDE FLUTTER ---
+
+class MensajeHistorial(BaseModel):
+    role: str  # "user" o "model"
+    text: str
+
+class ChatRequest(BaseModel):
+    message: str
+    history: list[MensajeHistorial] = []
+    lat: float | None = None
+    lon: float | None = None
+    idioma: str = "es"
+
+# --- 3. ENDPOINT /chat ---
+
+@app.post("/chat")
+def chat(req: ChatRequest):
+    fecha_hoy = datetime.now().strftime("%Y-%m-%d")
+
+    # Solo le damos la herramienta de coordenadas si Flutter nos ha enviado lat y lon
+    tools = [obtener_tiempo_por_ciudad]
+    if req.lat is not None and req.lon is not None:
+        tools.append(obtener_tiempo_por_coordenadas)
+        ubicacion_ctx = f"Las coordenadas actuales del usuario son lat={req.lat}, lon={req.lon}."
+    else:
+        ubicacion_ctx = (
+            "NO se conocen las coordenadas del usuario. Si pregunta por 'mi ubicación' "
+            "sin decir ciudad, NO inventes datos: dile amablemente que active la ubicación "
+            "o que te indique el nombre de una ciudad."
+        )
+
+        system_instruction = (
+        f"Hoy es {fecha_hoy}. Eres el asistente meteorológico de la app ManuleWeather. "
+        f"Detecta el idioma del último mensaje del usuario y responde SIEMPRE en ese mismo idioma "
+        f"(si es ambiguo, usa '{req.idioma}'). "
+        f"{ubicacion_ctx} "
+        f"REGLA ESTRICTA: Tu único tema es el tiempo, el clima y consejos relacionados (ropa, paraguas, viento, etc.). "
+        f"Si el usuario te insulta, dice tonterías o pregunta sobre cualquier otro tema que no sea el tiempo, "
+        f"NO entres al trapo ni respondas a ese tema: contesta en una sola frase educada y neutral "
+        f"recordándole que solo puedes ayudarle con el pronóstico del tiempo."
+    )
+
+    # Convertir historial al formato de google-genai
+    contents = [
+        types.Content(role=m.role, parts=[types.Part.from_text(text=m.text)])
+        for m in req.history
+    ]
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=req.message)]))
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction,
+                tools=tools,
+            ),
+        )
+        return {"reply": response.text}
+
+    except errors.APIError as e:
+        if e.code == 429:
+            raise HTTPException(status_code=429, detail="rate_limit")
+        raise HTTPException(status_code=503, detail="ai_unavailable")
