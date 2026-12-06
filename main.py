@@ -1,12 +1,10 @@
 import os
 import httpx
-from fastapi import FastAPI
+from datetime import datetime
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types
-from datetime import datetime
-from fastapi import FastAPI, HTTPException
 from google.genai import types, errors
 
 load_dotenv()
@@ -16,11 +14,12 @@ app = FastAPI()
 # --- 1. HERRAMIENTAS DEL AGENTE ---
 
 def obtener_tiempo_por_coordenadas(lat: float, lon: float) -> dict:
-    """Obtiene la previsión del tiempo (hoy y próximos días) dadas una latitud y longitud."""
+    """Obtiene la previsión del tiempo actual, por horas y próximos días dadas una latitud y longitud."""
     url = (
         f"https://api.open-meteo.com/v1/forecast"
         f"?latitude={lat}&longitude={lon}"
         f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
+        f"&hourly=temperature_2m,precipitation_probability,weather_code"
         f"&current=temperature_2m,apparent_temperature,weather_code"
         f"&timezone=auto"
     )
@@ -69,7 +68,7 @@ def chat(req: ChatRequest):
             "o que te indique el nombre de una ciudad."
         )
 
-        system_instruction = (
+    system_instruction = (
         f"Hoy es {fecha_hoy}. Eres el asistente meteorológico de la app ManuleWeather. "
         f"Detecta el idioma del último mensaje del usuario y responde SIEMPRE en ese mismo idioma "
         f"(si es ambiguo, usa '{req.idioma}'). "
