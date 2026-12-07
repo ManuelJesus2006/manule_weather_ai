@@ -16,21 +16,21 @@ app = FastAPI()
 def obtener_tiempo_por_coordenadas(
     lat: float, lon: float, fecha: str | None = None
 ) -> dict:
-    """Obtiene la previsión del tiempo (actual y próximos 16 días) dadas una latitud y longitud.
+    """Obtiene la previsión del tiempo (actual y próximos 15 días) dadas una latitud y longitud.
     Si se indica 'fecha' (formato YYYY-MM-DD), incluye también los datos por horas de ese día concreto."""
     hourly_param = (
-        "&hourly=temperature_2m,precipitation_probability,weather_code,cloud_cover"
-        if fecha
-        else ""
+    "&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,cloud_cover,wind_speed_10m"
+    if fecha
+    else ""
     )
     url = (
-        f"https://api.open-meteo.com/v1/forecast"
-        f"?latitude={lat}&longitude={lon}"
-        f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,cloud_cover_mean"
-        f"{hourly_param}"
-        f"&current=temperature_2m,apparent_temperature,weather_code,cloud_cover"
-        f"&forecast_days=16"
-        f"&timezone=auto"
+    f"https://api.open-meteo.com/v1/forecast"
+    f"?latitude={lat}&longitude={lon}"
+    f"&daily=temperature_2m_max,temperature_2m_min,relative_humidity_2m_mean,precipitation_probability_max,weather_code,cloud_cover_mean,wind_speed_10m_max"
+    f"{hourly_param}"
+    f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,cloud_cover,wind_speed_10m"
+    f"&forecast_days=15"
+    f"&timezone=auto"
     )
     data = httpx.get(url, timeout=10.0).json()
 
@@ -100,9 +100,9 @@ def chat(req: ChatRequest):
         f"Detecta el idioma del último mensaje del usuario y responde SIEMPRE en ese mismo idioma "
         f"(si es ambiguo, usa '{req.idioma}'). "
         f"{ubicacion_ctx} "
-        f"Si el usuario pregunta por una fecha pasada o fuera del rango de los próximos 16 días "
+        f"Si el usuario pregunta por una fecha pasada o fuera del rango de los próximos 15 días "
         f"(es decir, una fecha que no aparece en los datos devueltos por la herramienta), "
-        f"NO inventes ni estimes el tiempo: dile amablemente que solo dispones de previsión para los próximos 16 días. "
+        f"NO inventes ni estimes el tiempo: dile amablemente que solo dispones de previsión para los próximos 15 días. "
         f"REGLA ESTRICTA: Tu único tema es el tiempo, el clima y consejos relacionados (ropa, paraguas, viento, etc.). "
         f"Si el usuario te insulta, dice tonterías o pregunta sobre cualquier otro tema que no sea el tiempo, "
         f"NO entres al trapo ni respondas a ese tema: contesta en una sola frase educada y neutral "
