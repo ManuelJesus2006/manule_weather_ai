@@ -13,29 +13,56 @@ app = FastAPI()
 
 # --- 1. HERRAMIENTAS DEL AGENTE ---
 
-def obtener_tiempo_por_coordenadas(lat: float, lon: float) -> dict:
-    """Obtiene la previsión del tiempo actual, por horas y próximos días dadas una latitud y longitud."""
+def obtener_tiempo_por_coordenadas(
+    lat: float, lon: float, fecha: str | None = None
+) -> dict:
+    """Obtiene la previsión del tiempo (actual y próximos 16 días) dadas una latitud y longitud.
+    Si se indica 'fecha' (formato YYYY-MM-DD), incluye también los datos por horas de ese día concreto."""
+    hourly_param = (
+        "&hourly=temperature_2m,precipitation_probability,weather_code,cloud_cover"
+        if fecha
+        else ""
+    )
     url = (
         f"https://api.open-meteo.com/v1/forecast"
         f"?latitude={lat}&longitude={lon}"
-        f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
-        f"&hourly=temperature_2m,precipitation_probability,weather_code"
-        f"&current=temperature_2m,apparent_temperature,weather_code"
+        f"&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code,cloud_cover_mean"
+        f"{hourly_param}"
+        f"&current=temperature_2m,apparent_temperature,weather_code,cloud_cover"
+        f"&forecast_days=16"
         f"&timezone=auto"
     )
-    resp = httpx.get(url, timeout=10.0)
-    return resp.json()
+    data = httpx.get(url, timeout=10.0).json()
 
-def obtener_tiempo_por_ciudad(ciudad: str) -> dict:
-    """Busca las coordenadas de una ciudad y devuelve su previsión del tiempo."""
-    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={ciudad}&count=1&language=es"
+    # Si pidió una fecha concreta, filtramos hourly para enviar solo las 24h de ese día
+    if fecha and "hourly" in data and "time" in data["hourly"]:
+        hourly = data["hourly"]
+        indices = [i for i, t in enumerate(hourly["time"]) if t.startswith(fecha)]
+        data["hourly"] = {
+            key: [vals[i] for i in indices] for key, vals in hourly.items()
+        }
+
+    return data
+
+
+def obtener_tiempo_por_ciudad(ciudad: str, fecha: str | None = None) -> dict:
+    """Busca las coordenadas de una ciudad y devuelve su previsión del tiempo.
+    Si el usuario pregunta por una hora concreta de un día, pasa 'fecha' en formato YYYY-MM-DD."""
+    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={ciudad}&count=1"
     geo_resp = httpx.get(geo_url, timeout=10.0).json()
     if not geo_resp.get("results"):
         return {"error": f"No se encontró la ciudad '{ciudad}'."}
     lugar = geo_resp["results"][0]
-    tiempo = obtener_tiempo_por_coordenadas(lugar["latitude"], lugar["longitude"])
+    tiempo = obtener_tiempo_por_coordenadas(
+        lugar["latitude"], lugar["longitude"], fecha=fecha
+    )
     tiempo["ciudad_resuelta"] = f"{lugar['name']}, {lugar.get('country', '')}"
     return tiempo
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 # --- 2. MODELO DE PETICIÓN DESDE FLUTTER ---
 
@@ -73,6 +100,9 @@ def chat(req: ChatRequest):
         f"Detecta el idioma del último mensaje del usuario y responde SIEMPRE en ese mismo idioma "
         f"(si es ambiguo, usa '{req.idioma}'). "
         f"{ubicacion_ctx} "
+        f"Si el usuario pregunta por una fecha pasada o fuera del rango de los próximos 16 días "
+        f"(es decir, una fecha que no aparece en los datos devueltos por la herramienta), "
+        f"NO inventes ni estimes el tiempo: dile amablemente que solo dispones de previsión para los próximos 16 días. "
         f"REGLA ESTRICTA: Tu único tema es el tiempo, el clima y consejos relacionados (ropa, paraguas, viento, etc.). "
         f"Si el usuario te insulta, dice tonterías o pregunta sobre cualquier otro tema que no sea el tiempo, "
         f"NO entres al trapo ni respondas a ese tema: contesta en una sola frase educada y neutral "
