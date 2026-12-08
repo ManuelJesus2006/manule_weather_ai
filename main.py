@@ -47,9 +47,13 @@ def obtener_tiempo_por_coordenadas(
 
 def obtener_tiempo_por_ciudad(ciudad: str, fecha: str | None = None) -> dict:
     """Busca las coordenadas de una ciudad y devuelve su previsión del tiempo.
+    IMPORTANTE: Traduce siempre 'ciudad' a su nombre en inglés o internacional (ej. 'Reikiavik' -> 'Reykjavik', 'Londres' -> 'London', 'Nueva York' -> 'New York').
     Si el usuario pregunta por una hora concreta de un día, pasa 'fecha' en formato YYYY-MM-DD."""
-    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={ciudad}&count=1"
-    geo_resp = httpx.get(geo_url, timeout=10.0).json()
+    geo_resp = httpx.get(
+        "https://geocoding-api.open-meteo.com/v1/search",
+        params={"name": ciudad, "count": 1},
+        timeout=10.0,
+    ).json()
     if not geo_resp.get("results"):
         return {"error": f"No se encontró la ciudad '{ciudad}'."}
     lugar = geo_resp["results"][0]
@@ -106,7 +110,8 @@ def chat(req: ChatRequest):
         f"REGLA ESTRICTA: Tu único tema es el tiempo, el clima y consejos relacionados (ropa, paraguas, viento, etc.). "
         f"Si el usuario te insulta, dice tonterías o pregunta sobre cualquier otro tema que no sea el tiempo, "
         f"NO entres al trapo ni respondas a ese tema: contesta en una sola frase educada y neutral "
-        f"recordándole que solo puedes ayudarle con el pronóstico del tiempo."
+        f"recordándole que solo puedes ayudarle con el pronóstico del tiempo. "
+        f"Cuando uses la herramienta obtener_tiempo_por_ciudad, pasa siempre el nombre de la ciudad en inglés o su nombre internacional oficial (por ejemplo, 'Reykjavik' en vez de 'Reikiavik'), pero responde siempre al usuario en su propio idioma. "
     )
 
     # Convertir historial al formato de google-genai
